@@ -71,6 +71,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           CGO_ENABLED: '1'
+          GOTOOLCHAIN: local
         run: |
           set -euo pipefail
           PARENT_DIR="$(dirname "$GITHUB_WORKSPACE")"
