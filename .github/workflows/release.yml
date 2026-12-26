@@ -1,0 +1,190 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.4.2-cns.3)'
+        required: true
+        type: string
+      variant:
+        description: 'Build flavor (oss or preview)'
+        type: choice
+        default: oss
+        options:
+          - oss
+          - preview
+      abi:
+        description: 'Target ABI filter'
+        type: string
+        default: 'arm64-v8a'
+      rebuild_libcore:
+        description: 'Rebuild libcore.aar from ixmust/sing-box instead of using bundled app/libs/libcore.aar'
+        type: boolean
+        default: false
+      sing_box_ref:
+        description: 'ixmust/sing-box branch or tag when rebuild_libcore=true'
+        type: string
+        default: 'main'
+
+concurrency:
+  group: nekobox-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Go (optional libcore rebuild)
+        if: github.event_name == 'workflow_dispatch' && inputs.rebuild_libcore == true
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Setup Android NDK (optional libcore rebuild)
+        if: github.event_name == 'workflow_dispatch' && inputs.rebuild_libcore == true
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28
+
+      - name: Rebuild libcore.aar from ixmust/sing-box
+        if: github.event_name == 'workflow_dispatch' && inputs.rebuild_libcore == true
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          CGO_ENABLED: '1'
+        run: |
+          set -euo pipefail
+          PARENT_DIR="$(dirname "$GITHUB_WORKSPACE")"
+          rm -rf "$PARENT_DIR/sing-box" "$PARENT_DIR/libneko"
+          git clone --depth 1 --branch "${{ inputs.sing_box_ref }}" https://github.com/ixmust/sing-box.git "$PARENT_DIR/sing-box"
+          git clone https://github.com/MatsuriDayo/libneko.git "$PARENT_DIR/libneko"
+          git -C "$PARENT_DIR/libneko" checkout 1c47a3af71990a7b2192e03292b4d246c308ef0b
+
+          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
+          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
+          export PATH="$(go env GOPATH)/bin:$PATH"
+
+          cd "$GITHUB_WORKSPACE/libcore"
+          go get github.com/sagernet/gomobile/bind@v0.1.12
+          gomobile bind -v -androidapi 21 -target=android/arm64 -trimpath \
+            -ldflags="-s -w -checklinkname=0" \
+            -tags="with_conntrack,with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,with_naive_outbound" \
+            -o "$GITHUB_WORKSPACE/app/libs/libcore.aar" .
+
+      - name: Fix ELF alignment in tsubasa-engine.aar
+        run: |
+          set -euo pipefail
+          WORK_AAR="$RUNNER_TEMP/tsubasa-aar"
+          rm -rf "$WORK_AAR" && mkdir -p "$WORK_AAR"
+          unzip -q "$GITHUB_WORKSPACE/app/libs/tsubasa-engine.aar" -d "$WORK_AAR"
+          python3 "$GITHUB_WORKSPACE/tools/fixelf.py" "$WORK_AAR/jni/arm64-v8a/libtsubasajni.so"
+          (cd "$WORK_AAR" && zip -q -r "$GITHUB_WORKSPACE/app/libs/tsubasa-engine.aar" .)
+
+      - name: Prepare Android signing (optional release secrets or ad-hoc debug keystore)
+        env:
+          LOCAL_PROPERTIES: ${{ secrets.LOCAL_PROPERTIES }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$LOCAL_PROPERTIES" && -n "$RELEASE_KEYSTORE_BASE64" ]]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > release.keystore
+            echo "Using release signing keystore from repository secrets."
+          else
+            mkdir -p "$HOME/.android"
+            if [[ ! -f "$HOME/.android/debug.keystore" ]]; then
+              keytool -genkeypair -v \
+                -keystore "$HOME/.android/debug.keystore" \
+                -storepass android -keypass android \
+                -alias androiddebugkey \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "No release keystore secrets configured; signing APK with ad-hoc debug keystore."
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK
+        env:
+          BUILD_PLUGIN: none
+          LOCAL_PROPERTIES: ${{ secrets.LOCAL_PROPERTIES }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash buildScript/init/action/gradle.sh
+          VARIANT="${{ inputs.variant || 'oss' }}"
+          ABI="${{ inputs.abi || 'arm64-v8a' }}"
+          TASK=":app:assembleOssRelease"
+          if [[ "$VARIANT" == "preview" ]]; then
+            TASK=":app:assemblePreviewRelease"
+          fi
+          ./gradlew -Pabi="$ABI" "$TASK" --no-daemon
+
+      - name: Collect APKs and checksums
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          find app/build/outputs/apk -name '*.apk' -exec cp {} out/ \;
+          (cd out && sha256sum *.apk > SHA256SUMS)
+          ls -lh out/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nekobox-release-apks
+          path: out/
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: nekobox-release-apks
+          path: out
+
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: "NekoBox ${{ steps.tag.outputs.name }}"
+          generate_release_notes: true
+          make_latest: true
+          files: out/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

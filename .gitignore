@@ -1,0 +1,26 @@
+*.iml
+.gradle
+.idea
+.vscode
+.DS_Store
+build/
+app/build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+*.keystore
+*.jks
+release.keystore
+/app/libs/*
+!/app/libs/libcore.aar
+!/app/libs/tsubasa-engine.aar
+/app/src/main/assets/sing-box
+/service_account_credentials.json
+jniLibs/
+/library/libcore_build/
+.idea/deploymentTargetDropDown.xml
+/nkmr
+
+# submodules
+/external
