@@ -1,5 +1,3 @@
-// libbox/dns.go
-
 package libcore
 
 import (
@@ -46,7 +44,7 @@ func newPlatformTransport(iif LocalDNSTransport, tag string, options option.Loca
 	}
 }
 
-func (p *platformLocalDNSTransport) Start(stage adapter.StartStage) error {
+func (p *platformLocalDNSTransport) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
@@ -54,10 +52,18 @@ func (p *platformLocalDNSTransport) Close() error {
 	return nil
 }
 
+func (p *platformLocalDNSTransport) Reset() {
+}
+
+func (p *platformLocalDNSTransport) ExchangeAsync(ctx context.Context, message *mDNS.Msg, callback func(response *mDNS.Msg, err error)) {
+	go func() {
+		resp, err := p.Exchange(ctx, message)
+		callback(resp, err)
+	}()
+}
+
 func (p *platformLocalDNSTransport) Exchange(ctx context.Context, message *mDNS.Msg) (*mDNS.Msg, error) {
 	if p.raw && rawQueryFunc != nil {
-		// Raw - Android 10 及以上才有
-
 		messageBytes, err := message.Pack()
 		if err != nil {
 			return nil, err
@@ -73,8 +79,6 @@ func (p *platformLocalDNSTransport) Exchange(ctx context.Context, message *mDNS.
 		}
 		return responseMessage, nil
 	} else {
-		// Lookup - Android 10 以下
-
 		question := message.Question[0]
 		var network string
 		switch question.Qtype {
@@ -145,6 +149,7 @@ func (c *ExchangeContext) Success(result string) {
 	}), func(it string) netip.Addr {
 		return M.ParseSocksaddrHostPort(it, 0).Unwrap().Addr
 	})
+	c.done()
 }
 
 func (c *ExchangeContext) RawSuccess(result []byte) {

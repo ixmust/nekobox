@@ -1,10 +1,10 @@
 # NekoBox + Tsubasa + CNS
 
-本地 Android 构建 **`tsubasa.15-cns.3`（版本码 253）** 使用 [SagerNet/sing-box testing · `744473e9`](https://github.com/SagerNet/sing-box/tree/744473e946427f6558e5c8a8422d51bc171f06a8)，保留 CNS 双栈回退和 Tsubasa 独立引擎。导入新版服务端生成的 `-dual` 链接即可启用 IPv6 优先、IPv4 自动回退。已有 `cns.1` 单栈节点也可手动补填备用 IPv4。见 [CNS 双栈配置](#cns-双栈配置)。
+本地 Android 构建 **`tsubasa.18-cns.3`（版本码 254）** 使用 [SagerNet/sing-box testing · `744473e9`](https://github.com/SagerNet/sing-box/tree/744473e946427f6558e5c8a8422d51bc171f06a8)，保留 CNS 双栈回退并将 Tsubasa 独立引擎升级至 `312.25`（含高丢包提速修复与 QUIC Look 选项）。导入新版服务端生成的 `-dual` 链接即可启用 IPv6 优先、IPv4 自动回退。已有 `cns.1` 单栈节点也可手动补填备用 IPv4。见 [CNS 双栈配置](#cns-双栈配置)。
 
 ## 上游与本地差异
 
-直接上游为 [3915610/nekobox-tsubasa · main · `1c995fac`](https://github.com/3915610/nekobox-tsubasa/tree/1c995fac570b7e6953bc2f0b26d97bda94314f0c)，版本为 `1.4.2-tsubasa.15`。该分支源自 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid)，已提供 Tsubasa 独立引擎、VPN 接入和端口跳跃。
+直接上游已于 2026-12-27 同步至 [3915610/nekobox-tsubasa · main · `4e531e70`](https://github.com/3915610/nekobox-tsubasa/tree/4e531e70)（`1.4.2-tsubasa.18`，内含 `312.25` 与高丢包提速修复版 `tsubasa-engine.aar`、QUIC Look 界面及 PolyForm `LICENSE`/`NOTICE`）。该分支源自 [MatsuriDayo/NekoBoxForAndroid](https://github.com/MatsuriDayo/NekoBoxForAndroid)，已提供 Tsubasa 独立引擎、VPN 接入和端口跳跃。
 
 2026-12-26 按文件内容核对，**新增 13 个文件，修改 36 个，无删除**。含上游跟踪的两份 AAR，忽略根 README、Gradle/Kotlin 缓存、构建目录和换行符差异。
 
@@ -41,12 +41,12 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 
 ## 下载与安装
 
-本次核验的文件为 `NekoBox-1.4.2-singbox-1.15.0-testing.744473e9-tsubasa.15-cns.3-arm64-v8a.apk`。包名 `moe.nb4a`，仅支持 `arm64-v8a`，最低 Android 8.0（API 26），内置 `geosite` 和 `geoip`。上方 Releases 链接指向上游项目，本地构建以文件名和 SHA-256 为准。
+本次核验的文件为 `NekoBox-1.4.2-singbox-1.15.0-testing.744473e9-tsubasa.18-cns.3-arm64-v8a.apk`（版本码 `254`）。包名 `moe.nb4a`，仅支持 `arm64-v8a`，最低 Android 8.0（API 26），目标 Android 15（API 35），内置 `geosite` 和 `geoip`。上方 Releases 链接指向上游项目，本地构建以文件名和 SHA-256 为准。
 
-- **升级**　本工作区的 `cns.2`（252）与 `cns.3`（253）均通过 APK v2 验签，使用相同的 Android Debug 证书。可先备份配置，再打开新版 APK 尝试覆盖安装。来自其他渠道的同名应用需先核对签名，签名不同无法直接覆盖。
-- **备份与回退**　建议升级前导出备份。保留的 `cns.1` 和 `cns.2` 版本码更低，常规安装不能直接降级。需要回退时先确认旧版可用的备份，卸载会清除本机应用数据。归档 AAR 供重新构建使用。
+- **升级**　本工作区的 `cns.2`（252）、`cns.3`（253）与 `tsubasa.18-cns.3`（254）均通过 APK v2 验签与 16KB `zipalign -c -P 16 4`，使用相同的本地 Android Debug 证书（SHA-256 `4566cba602943db75f74383683aa58bba087a691c02c719d133599e85db89d56`），可直接覆盖安装。来自其他渠道的同名应用需先核对签名，签名不同无法直接覆盖。
+- **备份与回退**　建议升级前导出备份。保留的 `cns.1`–`cns.3`（251–253）版本码更低，常规安装不能直接降级。需要回退时先确认旧版可用的备份，卸载会清除本机应用数据。归档 AAR 供重新构建使用。
 
-本地 `cns.3` APK 的 SHA-256 为 `155fac9fa60d136738b1640f68b42f2195ab6a13aae828f1e9e3a8fbe2cebfdd`。
+本地 `tsubasa.18-cns.3`（254）APK 的 SHA-256 为 `7957f54e1d35747599260f27b7df9d16c37a8a6c12b3e2ccfb57eb33dc8451ed`（`31,593,820` 字节）；包内 `libtsubasajni.so`（`c06049339bd0add7fc581274fe290b8ed2e362282778f1040d20c649877c9e21`，经 `tools/fixelf.py` 修复）与 `libgojni.so`（`43e607df7bcd51e94e46faa3c8a866401bd18c6c5f58ba493322f401b732e15e`）均与 `app/libs/` 对应 AAR 逐字节一致。
 
 ### cns.3 内核更新与验证
 

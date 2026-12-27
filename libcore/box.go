@@ -11,19 +11,17 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/matsuridayo/libneko/protect_server"
 	"github.com/matsuridayo/libneko/speedtest"
+	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/boxapi"
-	"github.com/sagernet/sing-box/experimental/libbox/platform"
-	"github.com/sagernet/sing-box/protocol/group"
-
-	box "github.com/sagernet/sing-box"
-	"github.com/sagernet/sing-box/common/conntrack"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing-box/protocol/group"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/pause"
 )
@@ -33,6 +31,10 @@ func init() {
 }
 
 var mainInstance *BoxInstance
+
+func SetTimeZone(name string, offset int32) {
+	time.Local = time.FixedZone(name, int(offset))
+}
 
 func VersionBox() string {
 	version := []string{
@@ -60,7 +62,9 @@ func VersionBox() string {
 
 func ResetAllConnections(system bool) {
 	if system {
-		conntrack.Close()
+		if mainInstance != nil && mainInstance.Box != nil {
+			mainInstance.Box.Network().ResetNetwork(context.Background())
+		}
 		log.Println("Reset system connections done")
 	} else {
 		log.Println("TODO: Reset user connections")
@@ -79,26 +83,34 @@ type BoxInstance struct {
 	pauseManager pause.Manager
 }
 
+func NewTestSingBoxInstance(config string, localTransport LocalDNSTransport) (b *BoxInstance, err error) {
+	return NewSingBoxInstance(config, localTransport)
+}
+
 func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *BoxInstance, err error) {
 	defer device.DeferPanicToError("NewSingBoxInstance", func(err_ error) { err = err_ })
 
-	// create box context
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = box.Context(ctx,
 		nekoboxAndroidInboundRegistry(), nekoboxAndroidOutboundRegistry(), nekoboxAndroidEndpointRegistry(),
 		nekoboxAndroidDNSTransportRegistry(localTransport), nekoboxAndroidServiceRegistry(),
+		nekoboxAndroidCertificateProviderRegistry(),
 	)
 	ctx = service.ContextWithDefaultRegistry(ctx)
-	service.MustRegister[platform.Interface](ctx, boxPlatformInterfaceInstance)
+	service.MustRegister[adapter.PlatformInterface](ctx, boxPlatformInterfaceInstance)
 
-	// parse options
 	var options option.Options
 	err = options.UnmarshalJSONContext(ctx, []byte(config))
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("decode config: %v", err)
 	}
 
-	// create box
+	if err = migrateAndroidWireGuard(&options); err != nil {
+		cancel()
+		return nil, err
+	}
+
 	instance, err := box.New(box.Options{
 		Options:           options,
 		Context:           ctx,
@@ -115,7 +127,6 @@ func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *Box
 		pauseManager: service.FromContext[pause.Manager](ctx),
 	}
 
-	// selector
 	if proxy, ok := b.Outbound().Outbound("proxy"); ok {
 		if selector, ok := proxy.(*group.Selector); ok {
 			b.selector = selector
@@ -123,6 +134,18 @@ func NewSingBoxInstance(config string, localTransport LocalDNSTransport) (b *Box
 	}
 
 	return b, nil
+}
+
+func (b *BoxInstance) PreStart() (err error) {
+	b.access.Lock()
+	defer b.access.Unlock()
+
+	defer device.DeferPanicToError("box.PreStart", func(err_ error) { err = err_ })
+
+	if b.Box != nil {
+		return b.Box.PreStart()
+	}
+	return nil
 }
 
 func (b *BoxInstance) Start() (err error) {
@@ -138,25 +161,30 @@ func (b *BoxInstance) Start() (err error) {
 	return errors.New("already started")
 }
 
+func (b *BoxInstance) CloseIdleConnections() {
+	b.access.Lock()
+	defer b.access.Unlock()
+	if b.Box != nil {
+		b.Box.CloseIdleConnections()
+	}
+}
+
 func (b *BoxInstance) Close() (err error) {
 	b.access.Lock()
 	defer b.access.Unlock()
 
 	defer device.DeferPanicToError("box.Close", func(err_ error) { err = err_ })
 
-	// no double close
 	if b.state == 2 {
 		return nil
 	}
 	b.state = 2
 
-	// clear main instance
 	if mainInstance == b {
 		mainInstance = nil
 		goServeProtect(false)
 	}
 
-	// close box
 	if b.cancel != nil {
 		b.cancel()
 	}
@@ -171,7 +199,6 @@ func (b *BoxInstance) Sleep() {
 	if b.pauseManager != nil {
 		b.pauseManager.DevicePause()
 	}
-	// _ = b.Box.Router().ResetNetwork()
 }
 
 func (b *BoxInstance) Wake() {
@@ -216,18 +243,15 @@ func (b *BoxInstance) SelectOutbound(tag string) bool {
 func UrlTest(i *BoxInstance, link string, timeout int32) (latency int32, err error) {
 	defer device.DeferPanicToError("box.UrlTest", func(err_ error) { err = err_ })
 	var connectionTracker adapter.ConnectionTracker
-	// test i
 	if i != nil {
 		if i.v2api != nil {
 			connectionTracker = i.v2api.StatsService()
 		}
 		return speedtest.UrlTest(boxapi.CreateProxyHttpClient(i.Box, connectionTracker), link, timeout, speedtest.UrlTestStandard_RTT)
 	}
-	// test direct
 	if mainInstance == nil {
 		return speedtest.UrlTest(boxapi.CreateProxyHttpClient(nil, nil), link, timeout, speedtest.UrlTestStandard_RTT)
 	}
-	// test mainInstance
 	if mainInstance.v2api != nil {
 		connectionTracker = mainInstance.v2api.StatsService()
 	}
