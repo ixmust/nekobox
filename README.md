@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/3915610/tsubasa/main/deploy/install
 - **升级**　本工作区的 `cns.2`（252）、`cns.3`（253）与 `tsubasa.18-cns.3`（254）均通过 APK v2 验签与 16KB `zipalign -c -P 16 4`，使用相同的本地 Android Debug 证书（SHA-256 `4566cba602943db75f74383683aa58bba087a691c02c719d133599e85db89d56`），可直接覆盖安装。来自其他渠道的同名应用需先核对签名，签名不同无法直接覆盖。
 - **备份与回退**　建议升级前导出备份。保留的 `cns.1`–`cns.3`（251–253）版本码更低，常规安装不能直接降级。需要回退时先确认旧版可用的备份，卸载会清除本机应用数据。归档 AAR 供重新构建使用。
 
-本地 `tsubasa.18-cns.3`（254）APK 的 SHA-256 为 `7957f54e1d35747599260f27b7df9d16c37a8a6c12b3e2ccfb57eb33dc8451ed`（`31,593,820` 字节）；包内 `libtsubasajni.so`（`c06049339bd0add7fc581274fe290b8ed2e362282778f1040d20c649877c9e21`，经 `tools/fixelf.py` 修复）与 `libgojni.so`（`43e607df7bcd51e94e46faa3c8a866401bd18c6c5f58ba493322f401b732e15e`）均与 `app/libs/` 对应 AAR 逐字节一致。
+本地 `tsubasa.18-cns.3`（254）APK 的 SHA-256 为 `5f07b1353cc71ad9fa174aa42d77dd38c4c6a2646efc0c3b15818e793412a8e9`（`33,214,356` 字节，由 GitHub Actions `rebuild_libcore=true` 重建并通过 v2 验签与 16KB `zipalign`）；包内 `libtsubasajni.so`（`c06049339bd0add7fc581274fe290b8ed2e362282778f1040d20c649877c9e21`，经 `tools/fixelf.py` 修复）与基于最新 `sing-box`（`312.25`）重建的 `libgojni.so`（`a6dacf52cff24821337803ea674efe72bbe3bfa7a3cb376604188924695a3a55`）均已核对一致。
 
 ### cns.3 内核更新与验证
 
